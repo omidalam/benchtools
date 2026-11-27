@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script>
+/* Theme. An explicit choice is kept in localStorage, which every BenchTools
+   page shares, so picking light on one page carries to the others; with no
+   choice made the site follows the system setting. Runs before the styles
+   so the page never flashes the wrong theme.                              */
+(function(){
+  var KEY='benchtools-theme', root=document.documentElement,
+      mq=window.matchMedia('(prefers-color-scheme: light)');
+  function stored(){ try{ return localStorage.getItem(KEY); }catch(e){ return null; } }
+  function label(){
+    var light=root.getAttribute('data-theme')==='light',
+        b=document.querySelectorAll('[data-theme-toggle]');
+    for(var i=0;i<b.length;i++){
+      b[i].textContent = light ? 'Dark' : 'Light';
+      b[i].title = light ? 'Switch to the dark theme' : 'Switch to the light theme';
+      b[i].setAttribute('aria-label', b[i].title);
+    }
+  }
+  function apply(){
+    var s=stored();
+    root.setAttribute('data-theme', s==='light'||s==='dark' ? s : (mq.matches ? 'light' : 'dark'));
+    label();
+  }
+  apply();
+  if(mq.addEventListener) mq.addEventListener('change', apply);
+  window.addEventListener('storage', function(e){ if(e.key===KEY) apply(); });   // other open tabs
+  document.addEventListener('click', function(e){
+    if(!e.target.closest || !e.target.closest('[data-theme-toggle]')) return;
+    var next = root.getAttribute('data-theme')==='light' ? 'dark' : 'light';
+    try{ localStorage.setItem(KEY, next); }catch(err){}
+    root.setAttribute('data-theme', next); label();
+  });
+  document.addEventListener('DOMContentLoaded', label);
+})();
+</script>
+<title>qPCR Bench — amplification, melt and ΔΔCq from QuantStudio runs</title>
+<style>
+/* BenchTools house palette: dark by default, light on request, orange accent.
+   Theme is chosen by the shared script above (data-theme on <html>). */
+:root{
+--bg:#0c0e12;--panel:#1b2027;--ink:#dfe4ea;--mute:#8e99a8;--line:#2c333d;--grid:#1b2027;
+--acc:#ff9d3d;--accink:#1a1205;--warn:#f0c14b;--bad:#ff4d4d;--empty:#13171c;--cell:#2c333d;--sel:#ffffff;
+--mono:ui-monospace,"SF Mono",Menlo,Consolas,"Roboto Mono",monospace;
+--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif;
+color-scheme:dark}
+:root[data-theme="light"]{
+--bg:#f4f6f8;--panel:#ffffff;--ink:#131c25;--mute:#5b6977;--line:#d6dde4;--grid:#e6ebf0;
+--acc:#a44d00;--accink:#ffffff;--warn:#8a6100;--bad:#a62f24;--empty:#e9edf1;--cell:#d6dde4;--sel:#131c25;
+color-scheme:light}
+/* ---------- BenchTools chrome ---------- */
+.bt-head{background:var(--panel);border-bottom:1px solid var(--line);padding:10px max(3vw,14px);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.bt-brand{font-family:var(--mono);font-size:13px;letter-spacing:.18em;text-transform:uppercase;color:var(--acc);text-decoration:none}
+.bt-brand span{color:var(--mute)}
+.themebtn{background:none;border:1px solid var(--line);color:var(--mute);border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit;font-size:13px;white-space:nowrap}
+.themebtn:hover{color:var(--ink);border-color:var(--acc)}
+.bt-foot{background:var(--panel);border-top:1px solid var(--line);padding:12px 20px;font-family:var(--mono);font-size:11px;color:var(--mute);display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.bt-foot a{color:var(--acc);text-decoration:none}.bt-foot a:hover{text-decoration:underline}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);overflow-x:clip;font-variant-numeric:tabular-nums}
+h1,h2,h3{margin:0;line-height:1.1;text-wrap:balance}
+button,select,input,textarea{font:inherit;color:inherit}
+.top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between;padding:16px max(3vw,14px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.brand h1{font-size:22px;letter-spacing:-.01em}.brand h1 b{color:var(--acc)}
+#runline{color:var(--mute);margin:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:6px 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);cursor:pointer;white-space:nowrap;font-size:14px}
+.btn:hover{border-color:var(--mute)}.btn.primary{background:var(--acc);border-color:var(--acc);color:var(--accink);font-weight:600}
+.btn.sm{min-height:32px;padding:4px 10px;font-size:13px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.facts{display:flex;flex-wrap:wrap;gap:8px 28px;padding:14px max(3vw,14px);border-bottom:1px solid var(--line);background:var(--panel)}
+.facts:empty{display:none}
+.fact{display:flex;flex-direction:column}.fact span{color:var(--mute);font-size:13px}.fact b{font-size:17px;font-weight:600;overflow-wrap:anywhere}
+.fact.big b{font-size:22px}
+.work{display:grid;grid-template-columns:minmax(340px,470px) minmax(0,1fr);gap:0;align-items:start}
+.side{border-right:1px solid var(--line);padding:16px max(1.5vw,14px);display:grid;gap:18px}
+.stage{padding:12px max(2vw,14px) 32px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row.sp{justify-content:space-between}
+label.f{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mute)}
+label.f>input,label.f>select{color:var(--ink)}
+input[type=text],input[type=number],select,textarea{min-height:36px;padding:5px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);font-size:14px}
+input[type=number]{width:84px}
+textarea{width:100%;min-height:110px;font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.chk{display:inline-flex;gap:6px;align-items:center;font-size:14px;cursor:pointer;white-space:nowrap}
+.chk input{width:16px;height:16px;accent-color:var(--acc)}
+h3{font-size:15px;font-weight:650}
+.hint{color:var(--mute);font-size:13px;margin:6px 0 0}
+/* plate */
+.plate{display:grid;gap:2px;user-select:none;touch-action:none;margin-top:10px}
+.plate .h{font-size:11px;color:var(--mute);text-align:center;cursor:pointer;line-height:1;display:grid;place-items:center;padding:2px 0}
+.plate .h:hover{color:var(--ink)}
+.plate .c{aspect-ratio:1;border-radius:3px;background:var(--cell);position:relative;cursor:pointer}
+.plate .c.empty{background:var(--empty);outline:1px dashed var(--line);outline-offset:-1px}
+.plate .c.omit::after{content:"";position:absolute;inset:18%;border-top:2px solid var(--bad);transform:rotate(-45deg) translate(-12%,30%)}
+.plate .c.sel{box-shadow:0 0 0 2px var(--sel) inset}
+.plate .c.foc{box-shadow:0 0 0 2px var(--acc),0 0 0 2px var(--sel) inset}
+.plate.p96 .c{border-radius:50%}
+#wellinfo{min-height:22px;font-size:13px;color:var(--mute);margin-top:8px}
+#legend{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:8px;font-size:13px}
+#legend i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px}
+.grad{height:10px;width:140px;border-radius:3px;display:inline-block;vertical-align:middle;margin:0 6px}
+.ed{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.ed .w2{grid-column:1/-1}
+details{border-top:1px solid var(--line);padding-top:10px}
+summary{cursor:pointer;font-weight:600;font-size:14px;min-height:28px}
+details>div{margin-top:8px;display:grid;gap:8px}
+/* tabs */
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);overflow-x:auto;margin-bottom:12px}
+.tabs button{flex:none;border:0;background:none;padding:10px 14px;min-height:44px;cursor:pointer;color:var(--mute);border-bottom:2px solid transparent;white-space:nowrap;font-size:14px}
+.tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc);font-weight:600}
+.tab{display:none}.tab.on{display:block}
+.bar{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-end;margin-bottom:10px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:none;padding:6px 11px;min-height:34px;cursor:pointer;font-size:13px;color:var(--mute)}
+.seg button.on{background:var(--ink);color:var(--bg)}
+.fig{position:relative;height:min(62vh,560px);min-height:320px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.fig.short{height:min(48vh,420px)}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.tip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font-size:13px;padding:5px 8px;border-radius:6px;white-space:nowrap;display:none;z-index:2}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+.empty-state{border:2px dashed var(--line);border-radius:14px;padding:56px 24px;text-align:center;color:var(--mute)}
+.empty-state h2{color:var(--ink);font-size:28px;margin-bottom:10px}
+/* tables */
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-weight:600;color:var(--mute);cursor:pointer;position:sticky;top:0;background:var(--bg)}
+td.n,th.n{text-align:right}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel)}
+tr.foc{background:var(--panel);box-shadow:inset 3px 0 0 var(--acc)}
+.flag{display:inline-block;font-size:12px;padding:1px 6px;border-radius:10px;margin-right:3px;border:1px solid currentColor}
+.flag.w{color:var(--warn)}.flag.b{color:var(--bad)}.flag.m{color:var(--mute)}
+.tblwrap{max-height:62vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:12px}
+.stat{border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.stat h3{display:flex;align-items:center;gap:6px}.stat h3 i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.stat dl{display:grid;grid-template-columns:auto auto;gap:2px 12px;margin:6px 0 0;font-size:13.5px}.stat dt{color:var(--mute)}.stat dd{margin:0;text-align:right}
+.dropveil{position:fixed;inset:0;background:color-mix(in srgb,var(--acc) 18%,transparent);border:3px dashed var(--acc);display:none;place-items:center;font-size:26px;font-weight:700;z-index:9}
+.dropveil.on{display:grid}
+.banner{margin:4px 0 10px;padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--warn) 14%,transparent);font-size:14px}
+.err{color:var(--bad);font-size:14px}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:10}
+.toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+@media(max-width:960px){.work{grid-template-columns:minmax(0,1fr)}.side{border-right:0;border-bottom:1px solid var(--line)}}
+@media(max-width:600px){.plate.p384 .h.ev{color:transparent}.fig{height:360px;min-height:300px}.fact b{font-size:15px}.fact.big b{font-size:18px}table{font-size:13px}}
+</style>
+</head>
+<body>
+<header class="bt-head">
+  <a class="bt-brand" href="index.html">Bench&nbsp;Tools <span>/ lab utilities</span></a>
+  <button class="themebtn" type="button" data-theme-toggle>Light</button>
+</header>
+<header class="top">
+  <div class="brand"><h1>qPCR <b>Bench</b></h1><p id="runline">Open a QuantStudio .eds run file to begin.</p></div>
+  <div class="row">
+    <label class="btn primary" for="file" tabindex="0">Open .eds file</label>
+    <input type="file" id="file" accept=".eds,.json" hidden>
+  </div>
+</header>
+<section id="facts" class="facts"></section>
+<main class="work" id="work" hidden>
+  <aside class="side">
+    <div>
+      <div class="row sp">
+        <h3>Plate</h3>
+        <div class="row">
+          <label class="f" style="flex-direction:row;align-items:center;gap:6px">Colour
+            <select id="colorBy"><option value="cq">Cq</option><option value="target">Target</option><option value="sample">Sample</option><option value="task">Task</option><option value="tm">Tm</option></select></label>
+        </div>
+      </div>
+      <div id="plate" class="plate"></div>
+      <div id="wellinfo"></div>
+      <div id="legend"></div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn sm" id="selFilled">Select filled wells</button>
+        <button class="btn sm" id="selNone">Clear selection</button>
+        <label class="chk"><input type="checkbox" id="showEmpty"> Show empty wells</label>
+      </div>
+      <p class="hint">Drag across wells to select. Click a row letter or column number to select it; Ctrl/⌘ adds to the selection. Charts show the selection, or every filled well when nothing is selected.</p>
+    </div>
+    <div id="editor">
+      <div class="row sp"><h3>Well setup <span id="selcount" style="color:var(--mute);font-weight:400"></span></h3><button class="btn sm" id="undo" disabled>Undo</button></div>
+      <div class="ed" style="margin-top:8px">
+        <label class="f">Sample<input type="text" id="edSample" list="dlSample" autocomplete="off"></label>
+        <label class="f">Target<input type="text" id="edTarget" list="dlTarget" autocomplete="off"></label>
+        <label class="f">Task<select id="edTask"><option value="">(keep)</option><option>Unknown</option><option>Standard</option><option>NTC</option></select></label>
+        <label class="f">Quantity<input type="number" id="edQty" step="any" min="0" style="width:100%"></label>
+        <div class="row w2"><button class="btn primary sm" id="apply">Apply to selection</button><button class="btn sm" id="omit">Omit</button><button class="btn sm" id="include">Include</button></div>
+      </div>
+      <datalist id="dlSample"></datalist><datalist id="dlTarget"></datalist>
+      <p class="hint">Blank fields are left as they are.</p>
+      <details style="margin-top:10px"><summary>Dilution series</summary><div>
+        <div class="row">
+          <label class="f">Top quantity<input type="number" id="dsTop" value="100" step="any"></label>
+          <label class="f">Fold dilution<input type="number" id="dsFold" value="10" step="any"></label>
+          <label class="f">Steps run along<select id="dsDir"><option value="col">Columns →</option><option value="row">Rows ↓</option></select></label>
+        </div>
+        <button class="btn sm" id="dsApply">Make selection a standard series</button>
+        <p class="hint" style="margin:0">Each column (or row) of the selection is one dilution; the others are replicates. Task is set to Standard.</p>
+      </div></details>
+      <details style="margin-top:10px"><summary>Paste or copy a layout</summary><div>
+        <textarea id="pasteBox" placeholder="Well&#9;Sample&#9;Target&#9;Task&#9;Quantity&#10;A1&#9;N2&#9;act-1&#9;Unknown&#10;A2&#9;N2&#9;act-1&#9;Unknown"></textarea>
+        <div class="row"><button class="btn sm" id="pasteApply">Apply pasted layout</button><button class="btn sm" id="copyLayout">Copy current layout</button></div>
+        <p class="hint" style="margin:0">Tab- or comma-separated, with a header row. Columns are matched by name (Well, Sample, Target, Task, Quantity, Omit), so a QuantStudio sample-setup export works.</p>
+      </div></details>
+    </div>
+  </aside>
+  <section class="stage">
+    <p class="banner" id="banner" hidden>This run's plate setup is blank: every well is named Sample 1 / Target 1. Select wells on the plate and set their sample, target and task so replicate, Tm and standard-curve checks mean something.</p>
+    <nav class="tabs" role="tablist" id="tabs">
+      <button role="tab" data-t="amp" aria-selected="true">Amplification</button>
+      <button role="tab" data-t="melt" aria-selected="false">Melt curve</button>
+      <button role="tab" data-t="std" aria-selected="false">Standard curve</button>
+      <button role="tab" data-t="rq" aria-selected="false">Relative (ΔΔCq)</button>
+      <button role="tab" data-t="res" aria-selected="false">Results</button>
+    </nav>
+
+    <div class="tab on" id="t-amp">
+      <div class="bar">
+        <div class="seg" id="ampPlot"><button data-v="drn" class="on">ΔRn</button><button data-v="rn">Rn</button><button data-v="raw">Raw</button></div>
+        <div class="seg" id="ampScale"><button data-v="log" class="on">Log</button><button data-v="lin">Linear</button></div>
+        <label class="f">Colour curves by<select id="curveColor"><option value="target">Target</option><option value="sample">Sample</option><option value="well">Well</option></select></label>
+        <label class="f">Threshold for<select id="thrTarget"></select></label>
+        <label class="f">Threshold<input type="number" id="thrVal" step="any"></label>
+        <button class="btn sm" id="thrAuto">Auto</button>
+      </div>
+      <div class="fig"><canvas id="cvAmp" aria-label="Amplification plot"></canvas><div class="tip"></div></div>
+      <div class="bar" style="margin-top:10px">
+        <label class="chk"><input type="checkbox" id="norm" checked> Normalise to passive reference</label>
+        <label class="f">Reporter<select id="repDye"></select></label>
+        <label class="f">Baseline<select id="baseMode"><option value="auto">Auto, per well</option><option value="man">Fixed cycles</option></select></label>
+        <label class="f">Start<input type="number" id="baseS" value="3" min="1"></label>
+        <label class="f">End<input type="number" id="baseE" value="15" min="2"></label>
+      </div>
+      <p class="note">Drag the threshold line to move it. Cq is where ΔRn first crosses the threshold and stays above it, interpolated on the log scale.</p>
+    </div>
+
+    <div class="tab" id="t-melt">
+      <div class="bar">
+        <div class="seg" id="meltView"><button data-v="deriv" class="on">Derivative</button><button data-v="nderiv">Normalised derivative</button><button data-v="fl">Fluorescence</button></div>
+        <label class="f">Smoothing (points)<input type="number" id="meltSmooth" value="7" min="3" step="2"></label>
+        <label class="f">Peak cutoff (% of top peak)<input type="number" id="meltFrac" value="20" min="5" max="90"></label>
+      </div>
+      <div class="fig"><canvas id="cvMelt" aria-label="Melt curve"></canvas><div class="tip"></div></div>
+      <div id="meltStats" class="stats"></div>
+    </div>
+
+    <div class="tab" id="t-std">
+      <div class="fig short"><canvas id="cvStd" aria-label="Standard curve"></canvas><div class="tip"></div></div>
+      <div id="stdStats" class="stats"></div>
+      <p class="note" id="stdNote"></p>
+    </div>
+
+    <div class="tab" id="t-rq">
+      <div class="bar">
+        <label class="f">Reference gene(s)<select id="rqRef" multiple size="3" style="min-width:160px"></select></label>
+        <label class="f">Calibrator sample<select id="rqCal"></select></label>
+        <label class="f">Efficiency<select id="rqEff"><option value="100">Assume 100% (2<sup>−ΔΔCq</sup>)</option><option value="std">From standard curves (Pfaffl)</option></select></label>
+        <div class="seg" id="rqScale"><button data-v="lin" class="on">Linear</button><button data-v="log">Log₂</button></div>
+      </div>
+      <div class="fig short"><canvas id="cvRq" aria-label="Relative quantity"></canvas><div class="tip"></div></div>
+      <div class="scroll" style="margin-top:12px"><table id="rqTable"></table></div>
+      <p class="note" id="rqNote">Uses wells with task Unknown. Ctrl/⌘-click to pick more than one reference gene; their Cqs are averaged (geometric mean of quantities). Error range is ±1 SD of ΔCq.</p>
+    </div>
+
+    <div class="tab" id="t-res">
+      <div class="bar">
+        <label class="chk"><input type="checkbox" id="resSelOnly"> Selected wells only</label>
+        <button class="btn sm" id="copyRes">Copy table</button>
+        <button class="btn sm" id="dlRes">Download .csv</button>
+      </div>
+      <div class="tblwrap"><table id="resTable"></table></div>
+    </div>
+  </section>
+</main>
+<section class="band" id="welcome" style="padding:32px max(3vw,14px)">
+  <div class="empty-state">
+    <h2>Drop a qPCR run here</h2>
+    <p>Reads QuantStudio 3/5 .eds files in your browser; nothing is uploaded. You get amplification and melt curves, Cq and Tm per well, standard curves and ΔΔCq.</p>
+    <p><label class="btn primary" for="file">Choose .eds file</label></p>
+    <p id="loadErr" class="err"></p>
+  </div>
+</section>
+<footer class="bt-foot">
+  <div>BenchTools &middot; runs entirely in your browser</div>
+  <div><a href="https://github.com/omidalam/benchtools">Source on GitHub</a></div>
+</footer>
+<div class="dropveil" id="veil">Drop the .eds file</div>
+<div class="toast" id="toast"></div>
+<div id="probe" style="display:none"></div>
+
+<script>
+{
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const PAL=['#3b82f6','#f59e0b','#10b981','#ef4444','#8b5cf6','#06b6d4','#ec4899','#84cc16','#f97316','#64748b','#14b8a6','#a855f7'];
+const LET='ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const FONT='-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Helvetica,Arial,sans-serif';
+let run=null, R=null;
+const S={sel:new Set(),focus:-1,colorBy:'cq',ampPlot:'drn',ampLog:true,curveColor:'target',norm:true,rep:'',baseAuto:true,baseS:3,baseE:15,
+  thr:{},thrTarget:'',showEmpty:false,meltView:'deriv',meltSmooth:7,meltFrac:20,tab:'amp',rqRefs:[],rqCal:'',rqEff:'100',rqLog:false,resSel:false,sort:{k:'i',d:1}};
+const undoStack=[];const RQNOTE='Uses wells with task Unknown. Ctrl/⌘-click to pick more than one reference gene; their Cqs are averaged (geometric mean of quantities). Error range is ±1 SD of ΔCq.';
+
+/* ---------- small maths ---------- */
+const mean=a=>a.reduce((s,v)=>s+v,0)/a.length;
+const sd=a=>{if(a.length<2)return NaN;const m=mean(a);return Math.sqrt(a.reduce((s,v)=>s+(v-m)**2,0)/(a.length-1))};
+const median=a=>{if(!a.length)return NaN;const b=[...a].sort((x,y)=>x-y),h=b.length>>1;return b.length%2?b[h]:(b[h-1]+b[h])/2};
+const quant=(a,q)=>{if(!a.length)return NaN;const b=[...a].sort((x,y)=>x-y);return b[Math.min(b.length-1,Math.max(0,Math.round(q*(b.length-1))))]};
+function linfit(x,y){const n=x.length,mx=mean(x),my=mean(y);let sxy=0,sxx=0,syy=0;for(let i=0;i<n;i++){sxy+=(x[i]-mx)*(y[i]-my);sxx+=(x[i]-mx)**2;syy+=(y[i]-my)**2}
+  const m=sxx?sxy/sxx:0,b=my-m*mx;return{m,b,r2:syy?(sxy*sxy)/(sxx*syy):1}}
+const f1=(v,d=2)=>v==null||!isFinite(v)?'':v.toFixed(d);
+const wname=i=>LET[Math.floor(i/run.cols)]+(i%run.cols+1);
+
+/* ---------- zip ---------- */
+async function unzip(buf){
+  const dv=new DataView(buf),u8=new Uint8Array(buf);let e=-1;
+  for(let p=u8.length-22;p>=Math.max(0,u8.length-65558);p--){if(dv.getUint32(p,true)===0x06054b50){e=p;break}}
+  if(e<0)throw new Error('This does not look like an .eds file (no zip directory found).');
+  const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);const ent={};const td=new TextDecoder();
+  for(let k=0;k<n;k++){if(dv.getUint32(p,true)!==0x02014b50)break;
+    const meth=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),lo=dv.getUint32(p+42,true);
+    const name=td.decode(u8.subarray(p+46,p+46+nl));const ln=dv.getUint16(lo+26,true),lx=dv.getUint16(lo+28,true);
+    ent[name]={meth,start:lo+30+ln+lx,cs};p+=46+nl+xl+cl}
+  return{names:Object.keys(ent),async text(name){const x=ent[name];const b=u8.subarray(x.start,x.start+x.cs);
+    if(x.meth===0)return td.decode(b);
+    if(x.meth===8){const s=new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate-raw'));return td.decode(await new Response(s).arrayBuffer())}
+    throw new Error('Unsupported compression in '+name)}}
+}
+
+/* ---------- .eds parser ---------- */
+const tag=(s,t)=>{const m=s.match(new RegExp('<'+t+'>([^<]*)</'+t+'>'));return m?m[1].trim():''};
+const taskName=t=>({UNKNOWN:'Unknown',STANDARD:'Standard',NTC:'NTC',NONE:''})[String(t).toUpperCase()]??t;
+async function parseEds(buf,fname){
+  const z=await unzip(buf);const find=suf=>z.names.find(n=>n.toLowerCase().endsWith(suf));const rd=async suf=>{const n=find(suf);return n?await z.text(n):''};
+  const mc=await rd('multicomponentdata.xml');
+  if(!mc)throw new Error('No multicomponent data inside this file. qPCR Bench reads .eds files from QuantStudio 3/5 (SDS format); newer Design & Analysis 2 files are not supported yet.');
+  const exp=await rd('experiment.xml'),ps=await rd('plate_setup.xml'),tc=await rd('tcprotocol.xml'),man=await rd('manifest.mf');
+  const nW=+tag(mc,'WellCount'),nP=+tag(mc,'CycleCount');
+  const cps=[...mc.matchAll(/Stg:(\d+) Cyc:(\d+) Stp:(\d+) Pt:(\d+)/g)].map(m=>({stg:+m[1],cyc:+m[2],stp:+m[3],pt:+m[4]}));
+  const flags=[...tc.matchAll(/<StageFlag>([^<]*)<\/StageFlag>/g)].map(m=>m[1]);
+  const stages=[...new Set(cps.map(c=>c.stg))];let ampStg=null,meltStg=null;
+  for(const s of stages){const f=flags[s-1]||'';if(f==='CYCLING'&&ampStg==null)ampStg=s;if(/DISSOC|MELT/.test(f))meltStg=s}
+  const ptsOf=s=>cps.filter(c=>c.stg===s);
+  if(ampStg==null)ampStg=stages.filter(s=>Math.max(...ptsOf(s).map(c=>c.pt))===1).sort((a,b)=>ptsOf(b).length-ptsOf(a).length)[0];
+  if(meltStg==null)meltStg=stages.find(s=>Math.max(...ptsOf(s).map(c=>c.pt))>1)??null;
+  let ai=cps.map((c,i)=>[c,i]).filter(([c])=>c.stg===ampStg);const stps=[...new Set(ai.map(([c])=>c.stp))];
+  if(stps.length>1){const st=Math.max(...stps);ai=ai.filter(([c])=>c.stp===st)}
+  ai.sort((a,b)=>a[0].cyc-b[0].cyc);const ampIdx=ai.map(x=>x[1]);
+  const meltIdx=meltStg==null?[]:cps.map((c,i)=>[c,i]).filter(([c])=>c.stg===meltStg).sort((a,b)=>a[0].pt-b[0].pt).map(x=>x[1]);
+  const dyeOf={};for(const m of mc.matchAll(/<DyeData WellIndex="(\d+)"><DyeList>\[([^\]]*)\]<\/DyeList>/g))dyeOf[+m[1]]=m[2].split(',').map(s=>s.trim());
+  const temps=tag(mc,'SampleTemperatures').split(/\s+/).filter(Boolean).map(Number);
+  const ref=tag(ps,'PassiveReferenceDye')||'ROX';
+  // plate setup
+  let rows=0,cols=0;const lay={};
+  if(ps){const doc=new DOMParser().parseFromString(ps,'application/xml');
+    rows=+(doc.querySelector('Plate > Rows')?.textContent||0);cols=+(doc.querySelector('Plate > Columns')?.textContent||0);
+    for(const fm of doc.querySelectorAll('FeatureMap')){const id=fm.querySelector('Feature > Id')?.textContent;
+      for(const fv of fm.querySelectorAll(':scope > FeatureValue')){const i=+fv.querySelector('Index').textContent;lay[i]??={};
+        if(id==='sample')lay[i].sample=fv.querySelector('Sample > Name')?.textContent||'';
+        if(id==='detector-task'){const dt=fv.querySelector('DetectorTask');if(dt){lay[i].task=taskName(dt.querySelector('Task')?.textContent||'');
+          lay[i].qty=+(dt.querySelector('Concentration')?.textContent||0);lay[i].target=dt.querySelector('Detector > Name')?.textContent||'';lay[i].reporter=dt.querySelector('Detector > Reporter')?.textContent||''}}}}
+    for(const w of doc.querySelectorAll('Wells > Well')){const i=+w.querySelector('Index').textContent;lay[i]??={};lay[i].omit=w.querySelector('IsOmit')?.textContent==='true'}}
+  if(!rows){const g={96:[8,12],384:[16,24],48:[6,8],24:[4,6],16:[2,8]}[nW]||[Math.ceil(nW/12),12];rows=g[0];cols=g[1]}
+  const wells=[];const dyesAll=new Set();
+  for(const m of mc.matchAll(/<SignalData WellIndex="(\d+)">([\s\S]*?)<\/SignalData>/g)){const i=+m[1];
+    const arrs=[...m[2].matchAll(/<CycleData>\[([^\]]*)\]<\/CycleData>/g)].map(a=>a[1].split(',').map(Number));
+    const dl=dyeOf[i]||arrs.map((_,k)=>'Dye'+(k+1));const sig={},mF={};
+    dl.forEach((d,k)=>{dyesAll.add(d);const a=arrs[k]||[];sig[d]=ampIdx.map(j=>a[j]);const mf=meltIdx.map(j=>a[j]);if(mf.some(v=>v))mF[d]=mf});
+    const mT=temps.length===nW*nP?meltIdx.map(j=>temps[i*nP+j]):temps.length===nP?meltIdx.map(j=>temps[j]):meltIdx.map((_,k)=>k);
+    const L=lay[i]||{};wells.push({i,sample:L.sample??'',target:L.target??'',task:L.task??'Unknown',qty:L.qty||0,omit:!!L.omit,sig,mT,mF})}
+  wells.sort((a,b)=>a.i-b.i);
+  const reps=[...exp.matchAll(/<Reporter>([^<]*)<\/Reporter>/g)].map(m=>m[1]);
+  const dyes=[...dyesAll];const reporters=[...new Set([...reps.filter(d=>dyes.includes(d)),...dyes.filter(d=>d!==ref)])];
+  const ms=t=>{const v=+tag(exp,t);return v?new Date(v).toISOString():''};
+  // protocol summary
+  const proto=[];for(const st of tc.matchAll(/<TCStage>([\s\S]*?)<\/TCStage>/g)){const b=st[1];const fl=tag(b,'StageFlag'),rep=+tag(b,'NumOfRepetitions');
+    const steps=[...b.matchAll(/<TCStep[^>]*>([\s\S]*?)<\/TCStep>/g)].map(s=>({t:+tag(s[1],'Temperature'),h:+tag(s[1],'HoldTime'),r:+tag(s[1],'RampRate'),c:+tag(s[1],'CollectionFlag')}));
+    const fmtS=s=>`${s.t} °C ${s.h>=60?Math.floor(s.h/60)+':'+String(s.h%60).padStart(2,'0'):s.h+' s'}`;
+    if(fl==='DISSOCIATION'){const r=steps.find(s=>s.c===2);const lo=steps[steps.indexOf(r)-1];proto.push(`melt ${lo?lo.t:''}→${r?r.t:''} °C at ${r?r.r:''} °C/s`)}
+    else if(rep>1)proto.push(`${rep} × (${steps.map(fmtS).join(', ')})`);else proto.push(steps.map(fmtS).join(' → '))}
+  return{file:fname,id:tag(exp,'Id')||fname,name:(exp.match(/<Experiment>[\s\S]*?<Name>([^<]*)/)||[])[1]||fname,
+    type:(exp.match(/<Type>[\s\S]*?<Name>([^<]*)/)||[])[1]||'',chem:tag(exp,'ChemistryType').replace('_',' '),
+    instrument:(man.match(/Implementation-Title:\s*(.*)/)||[])[1]?.trim()||'',start:ms('RunStartTime'),end:ms('RunEndTime'),
+    rows,cols,ref:dyes.includes(ref)?ref:'',dyes,reporters,proto,nCyc:ampIdx.length,wells}
+}
+
+/* ---------- analysis ---------- */
+function curve(w){
+  const rep=w.sig[S.rep]||Object.values(w.sig)[0]||[];const ref=run.ref&&w.sig[run.ref];
+  const y=rep.map((v,k)=>S.norm&&ref&&ref[k]?v/ref[k]:v);const N=y.length;
+  const fitOn=(s,e)=>{const xs=[],ys=[];for(let k=s;k<=e;k++){xs.push(k);ys.push(y[k])}const f=linfit(xs,ys);
+    const res=xs.map((x,j)=>ys[j]-(f.m*x+f.b));return{f,noise:Math.max(sd(res)||0,Math.abs(mean(ys))*1e-5,1e-9)}};
+  let s=Math.max(0,S.baseS-1),e=Math.min(N-3,Math.max(s+2,S.baseE-1));
+  if(S.baseAuto){s=2;const hiE=Math.min(14,N-6);
+    const rise=(f,noise)=>{for(let k=s+3;k<N-2;k++){const dk=j=>y[j]-(f.m*j+f.b);if(dk(k)>10*noise&&dk(k+1)>10*noise&&dk(k+2)>dk(k)&&dk(k+1)>dk(k))return k}return -1};
+    e=Math.min(7,hiE);let r=fitOn(s,e),k0=rise(r.f,r.noise);
+    if(k0<0||k0-3>=hiE){e=hiE;r=fitOn(s,e);k0=rise(r.f,r.noise)}
+    for(let it=0;it<3&&k0>=0;it++){const ne=Math.min(hiE,Math.max(s+2,k0-3));if(ne===e)break;e=ne;r=fitOn(s,e);k0=rise(r.f,r.noise)}}
+  const {f,noise}=fitOn(s,e);const d=y.map((v,k)=>v-(f.m*k+f.b));
+  const amp=mean(d.slice(-3));
+  return{y,d,bs:s+1,be:e+1,noise,amp}
+}
+function cqOf(d,thr){for(let k=1;k<d.length;k++){if(d[k-1]<thr&&d[k]>=thr&&(k+1>=d.length||d[k+1]>=thr)&&(k+2>=d.length||d[k+2]>=thr)){
+  const a=d[k-1],b=d[k];if(a>0)return k+(Math.log(thr)-Math.log(a))/(Math.log(b)-Math.log(a));return k+(thr-a)/(b-a)}}return null}
+function autoThr(list){const noise=median(list.map(c=>c.noise));const amps=list.map(c=>c.amp).filter(a=>a>20*noise);
+  const lo=10*noise;if(!amps.length)return lo;const hi=0.2*quant(amps,0.1);return hi>lo?Math.sqrt(lo*hi):lo}
+function meltOf(w){
+  const F=w.mF[S.rep]||Object.values(w.mF)[0];if(!F||F.length<9)return null;
+  const T=w.mT;const n=F.length,h=Math.max(1,(S.meltSmooth|0)>>1);const D=new Array(n).fill(0);
+  for(let i=0;i<n;i++){const a=Math.max(0,i-h),b=Math.min(n-1,i+h);const xs=[],ys=[];for(let k=a;k<=b;k++){xs.push(T[k]);ys.push(F[k])}D[i]=-linfit(xs,ys).m}
+  const lo=h+1,hi=n-h-2;let mx=-Infinity;for(let i=lo;i<=hi;i++)mx=Math.max(mx,D[i]);
+  const pk=[];for(let i=lo;i<=hi;i++){if(D[i]>=D[i-1]&&D[i]>D[i+1]){
+    let l=D[i],r=D[i];for(let k=i-1;k>=lo&&D[k]<=D[i];k--)l=Math.min(l,D[k]);for(let k=i+1;k<=hi&&D[k]<=D[i];k++)r=Math.min(r,D[k]);
+    const a=D[i-1],b=D[i],c=D[i+1],den=a-2*b+c;const off=den?0.5*(a-c)/den:0;const step=(T[i+1]-T[i-1])/2;pk.push({t:T[i]+off*step,h:b,p:b-Math.max(l,r)})}}
+  pk.sort((p,q)=>q.p-p.p);const top=pk[0]?pk[0].p:0;const keep=[];for(const p of pk){if(p.p>=top*S.meltFrac/100&&keep.every(k=>Math.abs(k.t-p.t)>=2))keep.push(p)}
+  return{T,F,D,peaks:keep.slice(0,3),max:mx}
+}
+function analyze(){
+  const ws=run.wells;const refs=run.ref?ws.map(w=>median(w.sig[run.ref]||[0])):[];const top=quant(refs,0.9);
+  const C=ws.map((w,k)=>{const c=curve(w);c.w=w;c.empty=run.ref?refs[k]<0.25*top:false;c.melt=meltOf(w);return c});
+  const use=c=>!c.empty&&!c.w.omit;const targets=[...new Set(C.filter(use).map(c=>c.w.target))];
+  const thr={};for(const t of targets){const st=S.thr[t];thr[t]=st&&!st.auto&&st.value>0?st.value:autoThr(C.filter(c=>use(c)&&c.w.target===t))}
+  for(const c of C){const t=thr[c.w.target];c.cq=use(c)&&t?cqOf(c.d,t):null;if(c.cq!=null&&c.amp<t*1.2)c.cq=null}
+  // melt reference per target
+  const mx=median(C.filter(c=>use(c)&&c.cq!=null&&c.melt).map(c=>c.melt.max));
+  const tmT={};for(const t of targets){tmT[t]=median(C.filter(c=>use(c)&&c.cq!=null&&c.w.target===t&&c.melt&&c.melt.peaks[0]).map(c=>c.melt.peaks[0].t))}
+  // replicate groups
+  const G={};for(const c of C){if(!use(c))continue;const w=c.w;const key=[w.sample,w.target,w.task,w.task==='Standard'?w.qty:''].join('\u0001');(G[key]??={sample:w.sample,target:w.target,task:w.task,qty:w.qty,cs:[],cqs:[]}).cs.push(c);if(c.cq!=null)G[key].cqs.push(c.cq)}
+  for(const g of Object.values(G)){g.mean=g.cqs.length?mean(g.cqs):null;g.sd=sd(g.cqs);for(const c of g.cs)c.g=g}
+  // standard curves
+  const std={};for(const t of targets){const pts=C.filter(c=>use(c)&&c.w.target===t&&c.w.task==='Standard'&&c.w.qty>0&&c.cq!=null);
+    if(new Set(pts.map(c=>c.w.qty)).size>=2){const f=linfit(pts.map(c=>Math.log10(c.w.qty)),pts.map(c=>c.cq));std[t]={...f,eff:(10**(-1/f.m)-1)*100,n:pts.length,pts}}}
+  for(const c of C){const s=std[c.w.target];c.qcalc=s&&c.cq!=null&&c.w.task!=='NTC'?10**((c.cq-s.b)/s.m):null}
+  // flags
+  const unset=targets.length===1&&new Set(C.filter(use).map(c=>c.w.sample)).size===1&&C.filter(use).length>24;
+  for(const c of C){const f=[];const w=c.w;
+    if(c.empty)f.push(['Empty','m']);else if(w.omit)f.push(['Omitted','m']);
+    else{if(c.cq==null&&w.task!=='NTC')f.push(['No amp','b']);
+      if(c.cq!=null&&c.cq>35&&w.task!=='NTC')f.push(['Late Cq','w']);
+      if(w.task==='NTC'&&c.cq!=null)f.push(['NTC amplified','b']);
+      if(!unset&&c.g&&c.g.cs.length<=8&&c.g.sd>0.5&&c.cq!=null)f.push(['Replicate SD '+c.g.sd.toFixed(2),'w']);
+      if(c.melt&&c.cq!=null){if(c.melt.peaks.length>1)f.push(['Multiple melt peaks','w']);
+        const p=c.melt.peaks[0];if(!unset&&p&&isFinite(tmT[w.target])&&Math.abs(p.t-tmT[w.target])>1.5)f.push(['Tm off by '+(p.t-tmT[w.target]).toFixed(1)+' °C','w'])}
+      if(c.melt&&c.cq==null&&w.task!=='NTC'&&c.melt.max<0.1*mx){}}
+    c.flags=f}
+  R={C,targets,thr,G,std,tmT,use,unset};
+}
+
+/* ---------- colours ---------- */
+const probe=$('#probe');const col=v=>{probe.style.color=`var(${v})`;return getComputedStyle(probe).color};
+let THEME={};const readTheme=()=>{THEME={ink:col('--ink'),mute:col('--mute'),grid:col('--grid'),line:col('--line'),acc:col('--acc'),bg:col('--bg'),bad:col('--bad'),warn:col('--warn')}};
+const catColor=(list,v)=>PAL[Math.max(0,list.indexOf(v))%PAL.length];
+const VIR=[[68,1,84],[59,82,139],[33,145,140],[94,201,98],[253,231,37]];
+function heat(t){t=Math.min(1,Math.max(0,t));const x=t*(VIR.length-1),i=Math.min(VIR.length-2,Math.floor(x)),f=x-i;const a=VIR[i],b=VIR[i+1];return`rgb(${a.map((v,k)=>Math.round(v+(b[k]-v)*f)).join(',')})`}
+const samples=()=>[...new Set(R.C.filter(R.use).map(c=>c.w.sample))];
+function curveCol(c){if(S.curveColor==='target')return catColor(R.targets,c.w.target);if(S.curveColor==='sample')return catColor(samples(),c.w.sample);return PAL[c.w.i%PAL.length]}
+
+/* ---------- plotting ---------- */
+function nice(min,max,n){const span=max-min||1;const raw=span/n;const p=10**Math.floor(Math.log10(raw));const s=[1,2,2.5,5,10].map(k=>k*p).find(k=>k>=raw)||10*p;const out=[];for(let v=Math.ceil(min/s)*s;v<=max+s*1e-9;v+=s)out.push(+v.toFixed(10));return out}
+function fmtN(v){const a=Math.abs(v);if(a===0)return'0';if(a>=1e5||a<1e-3)return v.toExponential(0);if(a>=100)return v.toFixed(0);if(a>=1)return(+v.toFixed(2)).toString();return(+v.toPrecision(2)).toString()}
+function plot(cv,o){
+  const r=cv.getBoundingClientRect(),dpr=window.devicePixelRatio||1,W=Math.max(50,r.width),H=Math.max(50,r.height);
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr)}
+  const g=cv.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+  const narrow=W<520,X=o.x,Y=o.y;const fy=Y.log?v=>Math.log10(Math.max(v,Y.min)):v=>v;const y0=fy(Y.min),y1=fy(Y.max);
+  g.font=`12px ${FONT}`;const yfmt=Y.fmt||fmtN;
+  let yt=[];if(Y.log){for(let e=Math.floor(y0);e<=Math.ceil(y1);e++)for(const k of[1,2,5]){const v=k*10**e,lv=Math.log10(v);if(lv>=y0-1e-9&&lv<=y1+1e-9)yt.push({v,major:k===1})}}
+  else yt=nice(Y.min,Y.max,narrow?4:6).map(v=>({v,major:true}));
+  const lw=Math.max(16,...yt.map(t=>g.measureText(yfmt(t.v)).width));
+  const m={l:Math.ceil(lw)+30,r:14,t:14,b:narrow?40:46},pw=W-m.l-m.r,ph=H-m.t-m.b;
+  const px=x=>m.l+(x-X.min)/(X.max-X.min)*pw,py=y=>m.t+ph-(fy(y)-y0)/(y1-y0)*ph;
+  g.font=`12px ${FONT}`;g.lineWidth=1;g.textBaseline='middle';
+  let lastY=1e9;
+  for(const t of yt){const yy=Math.round(py(t.v))+.5;g.strokeStyle=THEME.grid;g.beginPath();g.moveTo(m.l,yy);g.lineTo(m.l+pw,yy);g.stroke();
+    if((t.major||!narrow)&&lastY-yy>=15){g.fillStyle=THEME.mute;g.textAlign='right';g.fillText(yfmt(t.v),m.l-6,yy);lastY=yy}}
+  const xt=X.ticks||nice(X.min,X.max,narrow?4:8).map(v=>({v,l:X.fmt?X.fmt(v):fmtN(v)}));
+  g.textAlign='center';g.textBaseline='top';
+  for(const t of xt){const xx=Math.round(px(t.v))+.5;if(xx<m.l-1||xx>m.l+pw+1)continue;if(!X.noGrid){g.strokeStyle=THEME.grid;g.beginPath();g.moveTo(xx,m.t);g.lineTo(xx,m.t+ph);g.stroke()}g.fillStyle=THEME.mute;g.fillText(t.l,xx,m.t+ph+6)}
+  g.strokeStyle=THEME.line;g.strokeRect(m.l+.5,m.t+.5,pw,ph);
+  g.fillStyle=THEME.mute;g.font=`13px ${FONT}`;g.fillText(X.label||'',m.l+pw/2,H-17);
+  g.save();g.translate(14,m.t+ph/2);g.rotate(-Math.PI/2);g.textBaseline='middle';g.fillText(Y.label||'',0,0);g.restore();
+  g.save();g.beginPath();g.rect(m.l,m.t,pw,ph);g.clip();
+  for(const b of o.bars||[]){const x0=px(b.x0),x1=px(b.x1),yb=py(Y.log?Y.min:Math.max(Y.min,0)),yv=py(b.y);g.fillStyle=b.color;g.globalAlpha=b.dim?.35:1;g.fillRect(x0,Math.min(yb,yv),x1-x0,Math.abs(yb-yv));g.globalAlpha=1;
+    if(b.lo!=null){const xc=(x0+x1)/2;g.strokeStyle=THEME.ink;g.lineWidth=1.3;g.beginPath();g.moveTo(xc,py(b.lo));g.lineTo(xc,py(b.hi));g.moveTo(xc-4,py(b.lo));g.lineTo(xc+4,py(b.lo));g.moveTo(xc-4,py(b.hi));g.lineTo(xc+4,py(b.hi));g.stroke()}}
+  if(o.zero){g.strokeStyle=THEME.mute;g.beginPath();g.moveTo(m.l,py(o.zero));g.lineTo(m.l+pw,py(o.zero));g.stroke()}
+  const hiS=o.series.filter(s=>s.hi),loS=o.series.filter(s=>!s.hi);const dim=hiS.length>0;
+  for(const s of[...loS,...hiS]){g.strokeStyle=s.color;g.lineWidth=s.hi?2.6:1.4;g.globalAlpha=dim&&!s.hi?.35:.9;g.beginPath();let pen=false;
+    for(let k=0;k<s.x.length;k++){const yv=s.y[k];if(yv==null||!isFinite(yv)||(Y.log&&yv<=0)){pen=false;continue}const xx=px(s.x[k]),yy=py(yv);pen?g.lineTo(xx,yy):g.moveTo(xx,yy);pen=true}g.stroke()}
+  g.globalAlpha=1;
+  for(const l of o.lines||[]){g.strokeStyle=l.color;g.lineWidth=l.w||1.6;g.setLineDash(l.dash||[]);g.beginPath();g.moveTo(px(l.x1),py(l.y1));g.lineTo(px(l.x2),py(l.y2));g.stroke();g.setLineDash([])}
+  for(const h of o.hlines||[]){g.strokeStyle=h.color;g.lineWidth=h.w||1.5;g.setLineDash(h.dash||[6,4]);const yy=py(h.y);g.beginPath();g.moveTo(m.l,yy);g.lineTo(m.l+pw,yy);g.stroke();g.setLineDash([]);
+    if(h.label){g.font=`12px ${FONT}`;g.fillStyle=h.color;g.textAlign='right';g.textBaseline='bottom';g.fillText(h.label,m.l+pw-6,yy-3)}}
+  for(const p of o.points||[]){g.beginPath();g.arc(px(p.x),py(p.y),p.r||4,0,7);if(p.hollow){g.strokeStyle=p.color;g.lineWidth=1.6;g.stroke()}else{g.fillStyle=p.color;g.fill()}}
+  g.restore();
+  cv._m={px,py,ix:x=>X.min+(x-m.l)/pw*(X.max-X.min),iy:yy=>{const v=y0+(m.t+ph-yy)/ph*(y1-y0);return Y.log?10**v:v},o};
+}
+function nearest(cv,mx,my){const M=cv._m;if(!M)return null;let best=null,bd=144;
+  for(const s of M.o.series){for(let k=0;k<s.x.length;k++){const v=s.y[k];if(v==null||!isFinite(v))continue;const dx=M.px(s.x[k])-mx,dy=M.py(v)-my,dd=dx*dx+dy*dy;if(dd<bd){bd=dd;best={id:s.id,x:s.x[k],y:v}}}}
+  for(const p of M.o.points||[]){if(p.id==null)continue;const dx=M.px(p.x)-mx,dy=M.py(p.y)-my,dd=dx*dx+dy*dy;if(dd<bd){bd=dd;best={id:p.id,x:p.x,y:p.y}}}
+  return best}
+
+/* ---------- views ---------- */
+function shown(){const base=R.C.filter(c=>(S.showEmpty||!c.empty));const sel=S.sel.size?base.filter(c=>S.sel.has(c.w.i)):base.filter(c=>!c.empty&&!c.w.omit);return sel}
+function wellLabel(c){const w=c.w;return`${wname(w.i)} · ${w.sample||'—'} · ${w.target||'—'}${c.cq!=null?' · Cq '+c.cq.toFixed(2):' · no Cq'}${c.melt&&c.melt.peaks[0]?' · Tm '+c.melt.peaks[0].t.toFixed(1)+' °C':''}`}
+function drawAmp(){
+  const cv=$('#cvAmp');const list=shown();const N=run.nCyc;const xs=Array.from({length:N},(_,k)=>k+1);
+  const key=S.ampPlot==='drn'?'d':'y';let series;
+  if(S.ampPlot==='raw'){series=[];for(const c of list){const col=curveCol(c);series.push({x:xs,y:c.w.sig[S.rep]||[],color:col,id:c.w.i,hi:S.focus===c.w.i});if(run.ref)series.push({x:xs,y:c.w.sig[run.ref],color:THEME.mute,id:c.w.i,hi:false})}}
+  else series=list.map(c=>({x:xs,y:c[key],color:curveCol(c),id:c.w.i,hi:S.focus===c.w.i}));
+  const all=series.flatMap(s=>s.y).filter(v=>isFinite(v));let ymin=Math.min(...all),ymax=Math.max(...all);if(!all.length){ymin=0;ymax=1}
+  const log=S.ampLog;let Y;
+  if(log){const pos=all.filter(v=>v>0);const lo=S.ampPlot==='drn'?Math.max(quant(list.map(c=>c.noise),0.5)*0.5,ymax*1e-4):Math.min(...pos);const tmin=Math.min(...Object.values(R.thr).filter(v=>v>0));const lo2=S.ampPlot==='drn'&&isFinite(tmin)?Math.max(lo,tmin/30):lo;Y={min:lo2>0?lo2:1e-3,max:ymax*1.5,log:true}}
+  else{const pad=(ymax-ymin)*0.05||1;Y={min:ymin-pad,max:ymax+pad}}
+  Y.label=S.ampPlot==='drn'?'ΔRn':S.ampPlot==='rn'?(S.norm&&run.ref?'Rn (reporter / '+run.ref+')':'Reporter'):'Fluorescence';
+  const hl=[];if(S.ampPlot==='drn'){const ts=[...new Set(list.map(c=>c.w.target))];for(const t of ts){if(R.thr[t]){const cur=ts.length===1||t===S.thrTarget;hl.push({y:R.thr[t],color:ts.length>1?catColor(R.targets,t):THEME.ink,w:cur?1.8:1,label:cur?(ts.length>1?t+' ':'')+'threshold '+fmtN(R.thr[t]):'',target:t})}}}
+  plot(cv,{x:{min:1,max:N,label:'Cycle'},y:Y,series,hlines:hl});
+}
+function drawMelt(){
+  const cv=$('#cvMelt');const list=shown().filter(c=>c.melt);const v=S.meltView;
+  const series=list.map(c=>{const M=c.melt;const y=v==='fl'?M.F:v==='nderiv'?M.D.map(d=>d/(M.max||1)):M.D;return{x:M.T,y,color:curveCol(c),id:c.w.i,hi:S.focus===c.w.i}});
+  if(!series.length){plot(cv,{x:{min:60,max:95,label:'Temperature (°C)'},y:{min:0,max:1,label:''},series:[]});$('#meltStats').innerHTML='<p class="note">No melt data in this run.</p>';return}
+  const xs=series.flatMap(s=>s.x),ys=series.flatMap(s=>s.y.slice(4,-4)).filter(isFinite);const ymax=Math.max(...ys),ymin=Math.min(...ys,0);
+  const pts=[];if(v!=='fl')for(const c of list){const p=c.melt.peaks[0];if(p)pts.push({x:p.t,y:v==='nderiv'?p.h/(c.melt.max||1):p.h,color:curveCol(c),r:3})}
+  plot(cv,{x:{min:Math.min(...xs),max:Math.max(...xs),label:'Temperature (°C)'},y:{min:ymin-(ymax-ymin)*.03,max:ymax*1.08,label:v==='fl'?'Fluorescence ('+S.rep+')':'−dF/dT'+(v==='nderiv'?' (normalised)':'')},series,points:pts,zero:v!=='fl'?1e-12:null});
+  // per target stats
+  const tg=[...new Set(list.map(c=>c.w.target))];
+  $('#meltStats').innerHTML=tg.map(t=>{const cs=list.filter(c=>c.w.target===t&&c.cq!=null&&c.melt.peaks[0]);const tms=cs.map(c=>c.melt.peaks[0].t);const multi=cs.filter(c=>c.melt.peaks.length>1).length;
+    return`<div class="stat"><h3><i style="background:${catColor(R.targets,t)}"></i>${esc(t||'—')}</h3><dl><dt>Main Tm, median</dt><dd>${tms.length?median(tms).toFixed(1)+' °C':'—'}</dd><dt>Range</dt><dd>${tms.length?Math.min(...tms).toFixed(1)+'–'+Math.max(...tms).toFixed(1)+' °C':'—'}</dd><dt>Amplified wells</dt><dd>${cs.length}</dd><dt>With a second peak</dt><dd>${multi}</dd></dl></div>`}).join('');
+}
+function drawStd(){
+  const cv=$('#cvStd');const ts=Object.keys(R.std);
+  if(!ts.length){plot(cv,{x:{min:0,max:5,label:'Quantity (log₁₀)'},y:{min:10,max:40,label:'Cq'},series:[]});$('#stdStats').innerHTML='';
+    $('#stdNote').textContent='No standard curve yet. Select the standard wells on the plate and use "Dilution series" (or set Task to Standard and enter each quantity).';return}
+  $('#stdNote').textContent='Filled dots are standards; open circles are unknowns placed on their target\'s curve.';
+  const pts=[],lines=[];let xmin=Infinity,xmax=-Infinity,ymin=Infinity,ymax=-Infinity;
+  for(const t of ts){const s=R.std[t],color=catColor(R.targets,t);
+    for(const c of s.pts){const x=Math.log10(c.w.qty);pts.push({x,y:c.cq,color,id:c.w.i,r:S.focus===c.w.i?6:4});xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,c.cq);ymax=Math.max(ymax,c.cq)}
+    for(const c of R.C.filter(c=>R.use(c)&&c.w.target===t&&c.w.task==='Unknown'&&c.qcalc)){const x=Math.log10(c.qcalc);pts.push({x,y:c.cq,color,hollow:true,id:c.w.i});xmin=Math.min(xmin,x);xmax=Math.max(xmax,x);ymin=Math.min(ymin,c.cq);ymax=Math.max(ymax,c.cq)}}
+  const px=(xmax-xmin)*.08||.5,py=(ymax-ymin)*.1||1;xmin-=px;xmax+=px;
+  for(const t of ts){const s=R.std[t];lines.push({x1:xmin,y1:s.m*xmin+s.b,x2:xmax,y2:s.m*xmax+s.b,color:catColor(R.targets,t)})}
+  const ticks=[];for(let e=Math.ceil(xmin);e<=Math.floor(xmax);e++)ticks.push({v:e,l:fmtN(10**e)});
+  plot(cv,{x:{min:xmin,max:xmax,label:'Quantity (log scale)',ticks:ticks.length>=2?ticks:null},y:{min:ymin-py,max:ymax+py,label:'Cq'},series:[],points:pts,lines});
+  $('#stdStats').innerHTML=ts.map(t=>{const s=R.std[t];const ok=s.eff>=90&&s.eff<=110&&s.r2>=0.98;
+    return`<div class="stat"><h3><i style="background:${catColor(R.targets,t)}"></i>${esc(t||'—')}</h3><dl><dt>Slope</dt><dd>${s.m.toFixed(3)}</dd><dt>Intercept</dt><dd>${s.b.toFixed(2)}</dd><dt>R²</dt><dd>${s.r2.toFixed(4)}</dd><dt>Efficiency</dt><dd style="color:${ok?'inherit':'var(--warn)'}">${s.eff.toFixed(1)}%</dd><dt>Standard wells</dt><dd>${s.n}</dd></dl></div>`}).join('');
+}
+function rqData(){
+  const refs=S.rqRefs.filter(t=>R.targets.includes(t));const cal=S.rqCal;const unk=Object.values(R.G).filter(g=>g.task==='Unknown');
+  const get=(s,t)=>unk.find(g=>g.sample===s&&g.target===t);const sams=[...new Set(unk.map(g=>g.sample))];
+  const E=t=>S.rqEff==='std'&&R.std[t]?1+R.std[t].eff/100:2;const rows=[];
+  if(!refs.length||!cal)return{rows,refs,cal,sams};
+  const refCq=s=>{const gs=refs.map(r=>get(s,r));if(gs.some(g=>!g||g.mean==null))return null;return{m:mean(gs.map(g=>g.mean)),sd:Math.sqrt(mean(gs.map(g=>isFinite(g.sd)?g.sd**2:0))),gs}};
+  const rc=refCq(cal);
+  for(const t of R.targets.filter(t=>!refs.includes(t)))for(const s of sams){const g=get(s,t),gc=get(cal,t),r=refCq(s);
+    if(!g||g.mean==null||!gc||gc.mean==null||!r||!rc){if(g)rows.push({s,t,cq:g.mean,ref:r?r.m:null});continue}
+    const dCq=g.mean-r.m,ddCq=dCq-(gc.mean-rc.m);const Et=E(t);
+    const refRatio=Math.exp(mean(refs.map((rr,k)=>Math.log(E(rr))*(rc.gs[k].mean-r.gs[k].mean))));
+    const rq=Et**(gc.mean-g.mean)/refRatio;const sdd=Math.sqrt((isFinite(g.sd)?g.sd**2:0)+r.sd**2);
+    rows.push({s,t,cq:g.mean,ref:r.m,dCq,ddCq,rq,lo:rq*Et**(-sdd),hi:rq*Et**(sdd),n:g.cqs.length})}
+  return{rows,refs,cal,sams}
+}
+function drawRq(){
+  const cv=$('#cvRq');const D=rqData();const tb=$('#rqTable');
+  if(!D.refs.length||!D.cal){plot(cv,{x:{min:0,max:1,label:'Sample',ticks:[]},y:{min:0,max:2,label:'Relative quantity'},series:[]});
+    tb.innerHTML='';$('#rqNote').textContent=R.targets.length<2?'Relative quantification needs at least two targets. Name the targets in Well setup first (for example, your gene and a reference such as act-1 or cdc-42).':'Pick a reference gene and a calibrator sample above. Ctrl/⌘-click to pick more than one reference gene.';return}
+  $('#rqNote').textContent=RQNOTE;
+  const rows=D.rows.filter(r=>r.rq!=null);const ts=[...new Set(rows.map(r=>r.t))];const sams=D.sams.filter(s=>rows.some(r=>r.s===s));
+  const bars=[];const bw=0.8/Math.max(1,ts.length);const lg=S.rqLog;
+  sams.forEach((s,i)=>ts.forEach((t,j)=>{const r=rows.find(r=>r.s===s&&r.t===t);if(!r)return;const x0=i+0.1+j*bw;
+    bars.push(lg?{x0,x1:x0+bw*.9,y:Math.log2(r.rq),lo:Math.log2(r.lo),hi:Math.log2(r.hi),color:catColor(R.targets,t)}:{x0,x1:x0+bw*.9,y:r.rq,lo:r.lo,hi:r.hi,color:catColor(R.targets,t)})}));
+  const vals=bars.flatMap(b=>[b.y,b.hi,b.lo]).filter(isFinite);let ymax=Math.max(...vals,lg?1:1.2),ymin=lg?Math.min(...vals,-1):0;
+  const pad=(ymax-ymin)*.08;
+  plot(cv,{x:{min:0,max:Math.max(1,sams.length),label:'Sample',noGrid:true,ticks:sams.map((s,i)=>({v:i+.5,l:s.length>14?s.slice(0,13)+'…':s}))},
+    y:{min:lg?ymin-pad:0,max:ymax+pad,label:lg?'log₂ relative quantity':'Relative quantity (calibrator = 1)'},series:[],bars,zero:lg?1e-12:null,
+    hlines:[{y:lg?0:1,color:THEME.mute,dash:[3,3],w:1}]});
+  tb.innerHTML=`<thead><tr><th>Sample</th><th>Target</th><th class="n">Mean Cq</th><th class="n">Ref Cq</th><th class="n">ΔCq</th><th class="n">ΔΔCq</th><th class="n">RQ</th><th class="n">RQ range</th></tr></thead><tbody>`+
+    D.rows.map(r=>`<tr><td>${esc(r.s)}</td><td>${esc(r.t)}</td><td class="n">${f1(r.cq)}</td><td class="n">${f1(r.ref)}</td><td class="n">${f1(r.dCq)}</td><td class="n">${f1(r.ddCq)}</td><td class="n"><b>${r.rq!=null?fmtN(r.rq):'—'}</b></td><td class="n">${r.rq!=null?fmtN(r.lo)+'–'+fmtN(r.hi):''}</td></tr>`).join('')+'</tbody>';
+}
+const COLS=[['i','Well'],['sample','Sample'],['target','Target'],['task','Task'],['qty','Quantity',1],['cq','Cq',1],['mean','Mean Cq',1],['sd','SD',1],['qcalc','Calc. qty',1],['amp','ΔRn end',1],['tm1','Tm (°C)',1],['tm2','Tm 2',1],['base','Baseline'],['flags','Flags']];
+function rowVals(c){const w=c.w;return{i:w.i,sample:w.sample,target:w.target,task:w.task,qty:w.task==='Standard'?w.qty:null,cq:c.cq,mean:c.g?c.g.mean:null,sd:c.g&&c.g.cqs.length>1?c.g.sd:null,
+  qcalc:c.qcalc,amp:c.empty?null:c.amp,tm1:c.melt&&c.melt.peaks[0]&&!c.empty?c.melt.peaks[0].t:null,tm2:c.melt&&c.melt.peaks[1]&&!c.empty?c.melt.peaks[1].t:null,base:c.empty?'':c.bs+'–'+c.be,flags:c.flags.map(f=>f[0]).join('; ')}}
+function resRows(){let L=R.C.filter(c=>S.showEmpty||!c.empty);if(S.resSel&&S.sel.size)L=L.filter(c=>S.sel.has(c.w.i));
+  const k=S.sort.k,d=S.sort.d;return L.map(c=>({c,v:rowVals(c)})).sort((a,b)=>{const x=a.v[k],y=b.v[k];if(x==null&&y==null)return a.v.i-b.v.i;if(x==null)return 1;if(y==null)return-1;return(typeof x==='number'?x-y:String(x).localeCompare(String(y),undefined,{numeric:true}))*d||a.v.i-b.v.i})}
+function drawRes(){
+  const rows=resRows();const fmt=(k,v)=>v==null||v===''?'':k==='i'?wname(v):k==='qty'||k==='qcalc'?fmtN(v):k==='amp'?fmtN(v):k==='tm1'||k==='tm2'?v.toFixed(1):typeof v==='number'?v.toFixed(2):esc(v);
+  $('#resTable').innerHTML=`<thead><tr>${COLS.map(([k,l,n])=>`<th data-k="${k}" class="${n?'n':''}">${l}${S.sort.k===k?(S.sort.d>0?' ↑':' ↓'):''}</th>`).join('')}</tr></thead><tbody>`+
+    rows.map(({c,v})=>`<tr data-i="${c.w.i}" class="${S.focus===c.w.i?'foc':''}">${COLS.map(([k,,n])=>k==='flags'?`<td>${c.flags.map(f=>`<span class="flag ${f[1]}">${esc(f[0])}</span>`).join('')}</td>`:`<td class="${n?'n':''}">${k==='cq'&&v.cq==null&&!c.empty&&!c.w.omit?'<span style="color:var(--mute)">Undetermined</span>':fmt(k,v[k])}</td>`).join('')}</tr>`).join('')+'</tbody>';
+}
+function tableText(sep){const rows=resRows();const q=s=>{s=String(s??'');return sep===','&&/[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
+  return[COLS.map(c=>c[1]).join(sep),...rows.map(({v})=>COLS.map(([k])=>{const x=v[k];return q(x==null?'':k==='i'?wname(x):typeof x==='number'?(k==='qty'||k==='qcalc'?+x.toPrecision(4):+x.toFixed(3)):x)}).join(sep))].join('\n')}
+
+/* ---------- plate ---------- */
+function buildPlate(){
+  const P=$('#plate');P.className='plate'+(run.rows*run.cols<=96?' p96':' p384');P.style.gridTemplateColumns=`16px repeat(${run.cols},minmax(0,1fr))`;
+  let h='<div class="h" data-all="1" title="Select all">◢</div>';for(let c=0;c<run.cols;c++)h+=`<div class="h${c%2?' ev':''}" data-col="${c}">${c+1}</div>`;
+  for(let r=0;r<run.rows;r++){h+=`<div class="h" data-row="${r}">${LET[r]}</div>`;for(let c=0;c<run.cols;c++)h+=`<div class="c" data-i="${r*run.cols+c}"></div>`}
+  P.innerHTML=h;
+}
+function paintPlate(){
+  const cells=$$('#plate .c');const by=S.colorBy;let lg='';
+  const cqs=R.C.filter(c=>R.use(c)&&c.cq!=null).map(c=>c.cq);const cmin=Math.min(...cqs),cmax=Math.max(...cqs);
+  const tms=R.C.filter(c=>R.use(c)&&c.cq!=null&&c.melt&&c.melt.peaks[0]).map(c=>c.melt.peaks[0].t);const tmin=Math.min(...tms),tmax=Math.max(...tms);
+  const sams=samples();const tasks=['Unknown','Standard','NTC'];
+  for(const el of cells){const i=+el.dataset.i;const c=R.C[i];if(!c){el.style.background='';continue}
+    el.classList.toggle('empty',c.empty);el.classList.toggle('omit',c.w.omit&&!c.empty);el.classList.toggle('sel',S.sel.has(i));el.classList.toggle('foc',S.focus===i);
+    let bg='';if(!c.empty&&!c.w.omit){
+      if(by==='cq')bg=c.cq!=null?heat(1-(c.cq-cmin)/((cmax-cmin)||1)):'';
+      else if(by==='target')bg=catColor(R.targets,c.w.target);else if(by==='sample')bg=catColor(sams,c.w.sample);
+      else if(by==='task')bg=['#64748b','#3b82f6','#ef4444'][Math.max(0,tasks.indexOf(c.w.task))];
+      else if(by==='tm')bg=c.cq!=null&&c.melt&&c.melt.peaks[0]?heat((c.melt.peaks[0].t-tmin)/((tmax-tmin)||1)):''}
+    el.style.background=bg;el.title=c.empty?wname(i)+' · empty (low '+run.ref+')':wellLabel(c)}
+  if(by==='cq'&&cqs.length)lg=`<span>Cq ${cmin.toFixed(1)}<span class="grad" style="background:linear-gradient(90deg,${heat(1)},${heat(.5)},${heat(0)})"></span>${cmax.toFixed(1)}</span><span><i style="background:var(--cell)"></i>No Cq</span>`;
+  else if(by==='tm'&&tms.length)lg=`<span>Tm ${tmin.toFixed(1)}<span class="grad" style="background:linear-gradient(90deg,${heat(0)},${heat(.5)},${heat(1)})"></span>${tmax.toFixed(1)} °C</span>`;
+  else{const L=by==='target'?R.targets:by==='sample'?sams:tasks;lg=L.slice(0,24).map(v=>`<span><i style="background:${by==='task'?['#64748b','#3b82f6','#ef4444'][tasks.indexOf(v)]:catColor(L,v)}"></i>${esc(v||'—')}</span>`).join('')}
+  if(R.C.some(c=>c.empty))lg+=`<span><i style="background:var(--empty);outline:1px dashed var(--line)"></i>Empty</span>`;
+  $('#legend').innerHTML=lg;
+  $('#selcount').textContent=S.sel.size?`· ${S.sel.size} well${S.sel.size>1?'s':''}`:'· select wells';
+  fillEditor();
+}
+function fillEditor(){
+  const ws=[...S.sel].map(i=>run.wells[i]);const one=k=>{const v=[...new Set(ws.map(w=>w[k]))];return v.length===1?v[0]:null};
+  const set=(id,k)=>{const el=$(id),v=ws.length?one(k):null;el.value=v??'';el.placeholder=ws.length&&v==null?'mixed':''};
+  set('#edSample','sample');set('#edTarget','target');set('#edQty','qty');$('#edTask').value='';
+  for(const b of['#apply','#omit','#include','#dsApply'])$(b).disabled=!ws.length;
+  $('#dlSample').innerHTML=[...new Set(run.wells.map(w=>w.sample))].map(s=>`<option value="${esc(s)}">`).join('');
+  $('#dlTarget').innerHTML=[...new Set(run.wells.map(w=>w.target))].map(s=>`<option value="${esc(s)}">`).join('');
+}
+
+/* ---------- state + render ---------- */
+const LKEY=()=>'qpcrbench:'+run.id;
+function save(){try{localStorage.setItem(LKEY(),JSON.stringify({lay:run.wells.map(w=>[w.sample,w.target,w.task,w.qty,w.omit]),thr:S.thr}))}catch(e){}}
+function restore(){try{const j=JSON.parse(localStorage.getItem(LKEY())||'null');if(!j)return false;j.lay.forEach((a,i)=>{const w=run.wells[i];if(w)[w.sample,w.target,w.task,w.qty,w.omit]=a});S.thr=j.thr||{};return true}catch(e){return false}}
+function snapshot(){undoStack.push(run.wells.map(w=>[w.sample,w.target,w.task,w.qty,w.omit]));if(undoStack.length>50)undoStack.shift();$('#undo').disabled=false}
+function undo(){const s=undoStack.pop();if(!s)return;s.forEach((a,i)=>{[run.wells[i].sample,run.wells[i].target,run.wells[i].task,run.wells[i].qty,run.wells[i].omit]=a});$('#undo').disabled=!undoStack.length;update(true)}
+function syncControls(){
+  const ts=R.targets;if(!ts.includes(S.thrTarget))S.thrTarget=ts[0]||'';
+  $('#thrTarget').innerHTML=ts.map(t=>`<option ${t===S.thrTarget?'selected':''}>${esc(t)}</option>`).join('');
+  $('#thrVal').value=R.thr[S.thrTarget]!=null?+R.thr[S.thrTarget].toPrecision(3):'';
+  $('#thrAuto').textContent=S.thr[S.thrTarget]&&!S.thr[S.thrTarget].auto?'Back to auto':'Auto ✓';
+  $('#baseS').disabled=$('#baseE').disabled=S.baseAuto;
+  const rs=$('#rqRef');S.rqRefs=S.rqRefs.filter(t=>ts.includes(t));rs.innerHTML=ts.map(t=>`<option ${S.rqRefs.includes(t)?'selected':''}>${esc(t)}</option>`).join('');
+  const sams=[...new Set(Object.values(R.G).filter(g=>g.task==='Unknown').map(g=>g.sample))];if(!sams.includes(S.rqCal))S.rqCal=sams[0]||'';
+  $('#rqCal').innerHTML=sams.map(s=>`<option ${s===S.rqCal?'selected':''}>${esc(s)}</option>`).join('');
+}
+function facts(){
+  const fill=R.C.filter(c=>!c.empty),amp=fill.filter(c=>R.use(c)&&c.cq!=null);const cqs=amp.map(c=>c.cq);
+  const d=run.start?new Date(run.start).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}):'';
+  const F=[['Run',run.name,1],['Instrument',run.instrument||'—'],['Plate',`${run.rows*run.cols}-well · ${run.chem||run.reporters.join(', ')}${run.ref?' · '+run.ref+' reference':''}`],['Protocol',run.proto.join(' → ')||run.nCyc+' cycles'],
+    ['Filled wells',`${fill.length} of ${run.wells.length}`],['Amplified',`${amp.length}`],['Cq range',cqs.length?Math.min(...cqs).toFixed(1)+'–'+Math.max(...cqs).toFixed(1):'—'],['Targets',R.targets.length]];
+  if(d)F.splice(1,0,['Run date',d]);
+  $('#facts').innerHTML=F.map(([k,v,b])=>`<div class="fact${b?' big':''}"><span>${k}</span><b>${esc(v)}</b></div>`).join('');
+  $('#runline').textContent=run.file;
+}
+function draw(){readTheme();if(!R)return;
+  ({amp:drawAmp,melt:drawMelt,std:drawStd,rq:drawRq,res:drawRes})[S.tab]();}
+function update(layoutChanged){analyze();$('#banner').hidden=!R.unset;if(layoutChanged)save();syncControls();paintPlate();facts();draw()}
+function loadRun(r){
+  run=r;S.sel.clear();S.focus=-1;S.thr={};undoStack.length=0;$('#undo').disabled=true;S.rep=run.reporters[0]||run.dyes[0];
+  $('#repDye').innerHTML=run.reporters.map(d=>`<option>${esc(d)}</option>`).join('');$('#norm').disabled=!run.ref;
+  const restored=restore();$('#work').hidden=false;$('#welcome').hidden=true;buildPlate();update(false);
+  if(restored)toast('Restored your saved layout for this run');
+}
+
+/* ---------- events ---------- */
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),2200)}
+async function openFile(f){
+  $('#loadErr').textContent='';
+  try{const buf=await f.arrayBuffer();let r;
+    if(/\.json$/i.test(f.name))r=JSON.parse(new TextDecoder().decode(buf));else r=await parseEds(buf,f.name);
+    if(!r.wells||!r.wells.length)throw new Error('No wells found in this file.');loadRun(r)}
+  catch(e){console.error(e);$('#loadErr').textContent=e.message||String(e);if(run)toast(e.message||String(e));else{$('#welcome').hidden=false}}
+}
+$('#file').addEventListener('change',e=>{if(e.target.files[0])openFile(e.target.files[0]);e.target.value=''});
+$$('label[for=file]').forEach(l=>l.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('#file').click()}}));
+let dragN=0;addEventListener('dragenter',e=>{if(e.dataTransfer?.types?.includes('Files')){dragN++;$('#veil').classList.add('on')}});
+addEventListener('dragleave',()=>{if(--dragN<=0){dragN=0;$('#veil').classList.remove('on')}});
+addEventListener('dragover',e=>e.preventDefault());
+addEventListener('drop',e=>{e.preventDefault();dragN=0;$('#veil').classList.remove('on');const f=e.dataTransfer.files[0];if(f)openFile(f)});
+
+// plate selection
+{const P=$('#plate');let start=null,base=null,add=false;
+  const rect=(a,b)=>{const r0=Math.min(Math.floor(a/run.cols),Math.floor(b/run.cols)),r1=Math.max(Math.floor(a/run.cols),Math.floor(b/run.cols)),c0=Math.min(a%run.cols,b%run.cols),c1=Math.max(a%run.cols,b%run.cols);const o=[];for(let r=r0;r<=r1;r++)for(let c=c0;c<=c1;c++)o.push(r*run.cols+c);return o};
+  const pick=ids=>{const all=ids.every(i=>S.sel.has(i));if(!add)S.sel.clear();for(const i of ids)all&&add?S.sel.delete(i):S.sel.add(i);paintPlate();draw()};
+  P.addEventListener('pointerdown',e=>{const t=e.target;add=e.ctrlKey||e.metaKey||e.shiftKey;
+    if(t.dataset.all){pick(R.C.filter(c=>!c.empty).map(c=>c.w.i));return}
+    if(t.dataset.row!=null){const r=+t.dataset.row;pick([...Array(run.cols)].map((_,c)=>r*run.cols+c));return}
+    if(t.dataset.col!=null){const c=+t.dataset.col;pick([...Array(run.rows)].map((_,r)=>r*run.cols+c));return}
+    if(t.dataset.i==null)return;start=+t.dataset.i;base=add?new Set(S.sel):new Set();P.setPointerCapture(e.pointerId);
+    S.sel=new Set(base);if(add&&base.has(start))S.sel.delete(start);else S.sel.add(start);paintPlate();draw()});
+  P.addEventListener('pointermove',e=>{const el=document.elementFromPoint(e.clientX,e.clientY);const i=el&&el.dataset&&el.dataset.i!=null?+el.dataset.i:null;
+    if(i!=null&&R&&R.C[i]){const c=R.C[i];$('#wellinfo').textContent=c.empty?wname(i)+' · empty well':wellLabel(c)+(c.flags.length?' · '+c.flags.map(f=>f[0]).join(', '):'')}
+    if(start==null||i==null)return;S.sel=new Set(base);for(const j of rect(start,i))S.sel.add(j);paintPlate()});
+  const end=()=>{if(start!=null){start=null;draw()}};P.addEventListener('pointerup',end);P.addEventListener('pointercancel',end);
+  P.addEventListener('pointerleave',()=>{if(start==null)$('#wellinfo').textContent=''});
+}
+$('#selFilled').onclick=()=>{S.sel=new Set(R.C.filter(c=>!c.empty).map(c=>c.w.i));paintPlate();draw()};
+$('#selNone').onclick=()=>{S.sel.clear();paintPlate();draw()};
+$('#showEmpty').onchange=e=>{S.showEmpty=e.target.checked;draw()};
+$('#colorBy').onchange=e=>{S.colorBy=e.target.value;paintPlate()};
+// editor
+$('#apply').onclick=()=>{snapshot();const s=$('#edSample').value.trim(),t=$('#edTarget').value.trim(),k=$('#edTask').value,q=$('#edQty').value;
+  for(const i of S.sel){const w=run.wells[i];if(s)w.sample=s;if(t)w.target=t;if(k)w.task=k;if(q!=='')w.qty=+q}update(true);toast('Applied to '+S.sel.size+' wells')};
+$('#omit').onclick=()=>{snapshot();for(const i of S.sel)run.wells[i].omit=true;update(true)};
+$('#include').onclick=()=>{snapshot();for(const i of S.sel)run.wells[i].omit=false;update(true)};
+$('#undo').onclick=undo;
+addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)&&run){e.preventDefault();undo()}});
+$('#dsApply').onclick=()=>{const top=+$('#dsTop').value,fold=+$('#dsFold').value,dir=$('#dsDir').value;if(!(top>0&&fold>1)){toast('Enter a top quantity and a fold above 1');return}
+  snapshot();const ids=[...S.sel];const key=i=>dir==='col'?i%run.cols:Math.floor(i/run.cols);const steps=[...new Set(ids.map(key))].sort((a,b)=>a-b);
+  for(const i of ids){const w=run.wells[i];w.task='Standard';w.qty=+(top/fold**steps.indexOf(key(i))).toPrecision(6)}update(true);toast(`${steps.length} dilution steps from ${top}`)};
+$('#pasteApply').onclick=()=>{const txt=$('#pasteBox').value.trim();if(!txt)return;const lines=txt.split(/\r?\n/).filter(l=>l.trim());const sep=lines[0].includes('\t')?'\t':',';
+  const sp=l=>l.split(sep).map(s=>s.trim().replace(/^"|"$/g,''));const hd=sp(lines[0]).map(h=>h.toLowerCase());
+  const ix=re=>hd.findIndex(h=>re.test(h));const cW=ix(/^well( position)?$/),cS=ix(/sample/),cT=ix(/target|detector|gene/),cK=ix(/task/),cQ=ix(/quantity|qty|conc/),cO=ix(/omit/);
+  if(cW<0){toast('Need a Well column in the header');return}snapshot();let n=0;
+  for(const l of lines.slice(1)){const a=sp(l);const wv=a[cW]||'';let i=-1;const m=wv.match(/^([A-Za-z])0?(\d+)$/);if(m)i=(m[1].toUpperCase().charCodeAt(0)-65)*run.cols+(+m[2]-1);else if(/^\d+$/.test(wv))i=+wv-1;
+    const w=run.wells[i];if(!w)continue;n++;if(cS>=0&&a[cS]!=null)w.sample=a[cS];if(cT>=0&&a[cT]!=null)w.target=a[cT];if(cK>=0&&a[cK])w.task=taskName(a[cK].replace(/\s/g,'').toUpperCase())||a[cK];if(cQ>=0&&a[cQ]!=='')w.qty=+a[cQ]||0;if(cO>=0)w.omit=/^(true|yes|1|x)$/i.test(a[cO]||'')}
+  update(true);toast(`Layout applied to ${n} wells`)};
+async function copyText(t,msg){try{await navigator.clipboard.writeText(t);toast(msg)}catch(e){const b=$('#pasteBox');b.value=t;b.closest('details').open=true;b.select();toast('Clipboard blocked: text placed in the box below, press Ctrl/⌘+C')}}
+$('#copyLayout').onclick=()=>copyText(['Well\tSample\tTarget\tTask\tQuantity\tOmit',...run.wells.filter((w,i)=>!R.C[i].empty).map(w=>[wname(w.i),w.sample,w.target,w.task,w.task==='Standard'?w.qty:'',w.omit?'true':''].join('\t'))].join('\n'),'Layout copied');
+$('#copyRes').onclick=()=>copyText(tableText('\t'),'Results copied: paste into Excel or Sheets');
+let DL=null;try{window.claude&&window.claude.use&&window.claude.use('downloads').then(d=>{DL=d}).catch(()=>{})}catch(e){}
+$('#dlRes').onclick=async()=>{const fn=(run.file||'qpcr').replace(/\.\w+$/,'')+'_results.csv';if(DL){try{await DL.save({filename:fn,data:tableText(',')});toast('Saved '+fn)}catch(e){toast('Download declined: use Copy table')}return}try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([tableText(',')],{type:'text/csv'}));a.download=(run.file||'qpcr').replace(/\.\w+$/,'')+'_results.csv';document.body.appendChild(a);a.click();a.remove();toast('Download started (use Copy table if nothing appears)')}catch(e){toast('Download blocked here: use Copy table')}};
+$('#resSelOnly').onchange=e=>{S.resSel=e.target.checked;drawRes()};
+$('#resTable').addEventListener('click',e=>{const th=e.target.closest('th');if(th){const k=th.dataset.k;S.sort=S.sort.k===k?{k,d:-S.sort.d}:{k,d:1};drawRes();return}
+  const tr=e.target.closest('tr[data-i]');if(tr){S.focus=+tr.dataset.i===S.focus?-1:+tr.dataset.i;paintPlate();drawRes()}});
+// tabs + toolbars
+$('#tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.tab=b.dataset.t;$$('#tabs button').forEach(x=>x.setAttribute('aria-selected',x===b));$$('.tab').forEach(t=>t.classList.toggle('on',t.id==='t-'+S.tab));draw()});
+const seg=(id,fn)=>$(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;$$(id+' button').forEach(x=>x.classList.toggle('on',x===b));fn(b.dataset.v);draw()});
+seg('#ampPlot',v=>S.ampPlot=v);seg('#ampScale',v=>S.ampLog=v==='log');seg('#meltView',v=>S.meltView=v);seg('#rqScale',v=>S.rqLog=v==='log');
+$('#curveColor').onchange=e=>{S.curveColor=e.target.value;draw()};
+$('#thrTarget').onchange=e=>{S.thrTarget=e.target.value;syncControls();draw()};
+$('#thrVal').onchange=e=>{const v=+e.target.value;if(v>0){S.thr[S.thrTarget]={auto:false,value:v};update(true)}};
+$('#thrAuto').onclick=()=>{S.thr[S.thrTarget]={auto:true};update(true)};
+$('#norm').onchange=e=>{S.norm=e.target.checked;S.thr={};update(true)};
+$('#repDye').onchange=e=>{S.rep=e.target.value;S.thr={};update(true)};
+$('#baseMode').onchange=e=>{S.baseAuto=e.target.value==='auto';update(false)};
+$('#baseS').onchange=e=>{S.baseS=Math.max(1,+e.target.value|0);update(false)};
+$('#baseE').onchange=e=>{S.baseE=Math.max(S.baseS+2,+e.target.value|0);update(false)};
+$('#meltSmooth').onchange=e=>{let v=Math.max(3,+e.target.value|0);if(v%2===0)v++;e.target.value=v;S.meltSmooth=v;update(false)};
+$('#meltFrac').onchange=e=>{S.meltFrac=Math.min(90,Math.max(5,+e.target.value||20));update(false)};
+$('#rqRef').onchange=e=>{S.rqRefs=[...e.target.selectedOptions].map(o=>o.value);drawRq()};
+$('#rqCal').onchange=e=>{S.rqCal=e.target.value;drawRq()};
+$('#rqEff').onchange=e=>{S.rqEff=e.target.value;drawRq()};
+// chart hover / click / threshold drag
+for(const id of['#cvAmp','#cvMelt','#cvStd']){const cv=$(id),tip=cv.nextElementSibling;let drag=null,raf=0;
+  cv.addEventListener('pointerdown',e=>{if(id!=='#cvAmp'||!cv._m)return;const r=cv.getBoundingClientRect(),y=e.clientY-r.top;
+    const h=(cv._m.o.hlines||[]).find(h=>Math.abs(cv._m.py(h.y)-y)<8);if(h){drag=h.target;cv.setPointerCapture(e.pointerId);e.preventDefault()}});
+  cv.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+    if(drag!=null){const v=cv._m.iy(y);if(v>0){S.thr[drag]={auto:false,value:v};S.thrTarget=drag;cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{analyze();syncControls();paintPlate();drawAmp()})}return}
+    const nearT=id==='#cvAmp'&&(cv._m?.o.hlines||[]).some(h=>Math.abs(cv._m.py(h.y)-y)<8);cv.style.cursor=nearT?'ns-resize':'crosshair';
+    const n=nearest(cv,x,y);if(!n){tip.style.display='none';return}const c=R.C[n.id];
+    tip.textContent=wellLabel(c);tip.style.display='block';const tw=tip.offsetWidth;tip.style.left=Math.min(r.width-tw-6,Math.max(4,x+12))+'px';tip.style.top=Math.max(4,y-34)+'px'});
+  cv.addEventListener('pointerup',()=>{if(drag!=null){drag=null;save();facts();syncControls()}});
+  cv.addEventListener('pointerleave',()=>{tip.style.display='none'});
+  cv.addEventListener('click',e=>{if(!cv._m)return;const r=cv.getBoundingClientRect();const n=nearest(cv,e.clientX-r.left,e.clientY-r.top);S.focus=n&&n.id!==S.focus?n.id:-1;paintPlate();draw()})}
+const ro=new ResizeObserver(()=>{if(R)draw()});for(const id of['#cvAmp','#cvMelt','#cvStd','#cvRq'])ro.observe($(id));
+new MutationObserver(()=>draw()).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+window.__qpcr={get run(){return run},get R(){return R},S,compact(){return JSON.stringify({...run,wells:run.wells.map(w=>({...w,sig:Object.fromEntries(Object.entries(w.sig).map(([k,v])=>[k,v.map(x=>Math.round(x))])),mT:w.mT.map(t=>Math.round(t*100)/100),mF:Object.fromEntries(Object.entries(w.mF).map(([k,v])=>[k,v.map(x=>Math.round(x))]))}))})}};
+}
+</script>
+</body>
+</html>
